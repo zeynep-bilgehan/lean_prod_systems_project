@@ -1,0 +1,104 @@
+!pip install -q simpy 
+import numpy as np
+import pandas as pd
+import simpy
+
+# =========================================================
+# SED 316 TERM PROJECT - AI-INTEGRATED LEAN CO-PILOT
+# Author: Zeynep Bilgehan
+# Scope : Yenikapi Metro Transfer (M1 -> M2)
+# =========================================================
+
+# 1. REAL GEMBA DATA (Updated & Recalibrated)
+gemba_data = {
+    "walk_m1_to_m2_sec": 208,                       # 3:28
+    "m2_peak_headway_sec": [160, 133, 135],         # 2:40, 2:13, 2:15
+    "m2_peak_dwell_sec": [93, 125, 126],            # 1:33, 2:05, 2:06
+    "m2_useful_fill_time_sec": 40,                  # Fills in 30-45 sec
+    "turnstiles_standard": 7,
+    "normal_tap_sec": 3.5,                          # Normal tap & pass (recalibrated from POV video)
+    "error_tap_sec": 15.0,                          # Measured error event + lane switch
+    "qr_error_rate": 0.12,                          # Estimated peak error/malfunction rate
+    "left_behind_per_door_peak": 5,                 # >= 5/door missed first train
+    "outer_car_est_passengers": 70,                 # Comfortable outer car vs. packed escalator cars
+}
+
+avg_headway = np.mean(gemba_data["m2_peak_headway_sec"])
+avg_dwell = np.mean(gemba_data["m2_peak_dwell_sec"])
+wasted_dwell = avg_dwell - gemba_data["m2_useful_fill_time_sec"]
+
+# 2. RULE-BASED LEAN CO-PILOT DIAGNOSTIC ENGINE
+print("=== AI LEAN CO-PILOT DIAGNOSTIC REPORT (YENIKAPI M1 -> M2) ===")
+print(f"Avg M2 Peak Headway: {avg_headway:.1f} sec | Avg M2 Dwell: {avg_dwell:.1f} sec")
+
+if wasted_dwell > 30:
+    print(f"[FLAG - WAITING WASTE] M2 doors stay open ~{wasted_dwell:.1f}s AFTER filling (30-45s).")
+
+if gemba_data["left_behind_per_door_peak"] >= 5:
+    print(f"[FLAG - ON-TIME DELIVERY / MURA] >= {gemba_data['left_behind_per_door_peak']} passengers/door "
+          f"miss the first train while outer cars carry ~{gemba_data['outer_car_est_passengers']} comfortably.")
+
+if gemba_data["error_tap_sec"] >= 10:
+    print(f"[FLAG - DEFECTS] Card/QR error event measured at {gemba_data['error_tap_sec']}s (lane switch). "
+          "Recommendation: Poka-Yoke dedicated QR/issue lane.")
+
+# 3. SIMPY SIMULATION: CURRENT VS. FUTURE STATE (1 HOUR)
+SIM_TIME = 3600
+M1_WAVE_INTERVAL = 240
+
+def run_simulation(wave_size, num_turnstiles, mean_tap_sec, error_rate, m2_headway, dwell_sec, label):
+    np.random.seed(42)
+    env = simpy.Environment()
+    gates = simpy.Resource(env, capacity=num_turnstiles)
+
+    gate_waits, total_lead_times = [], []
+    missed_train_count, processed = 0, 0
+
+    def passenger(env):
+        nonlocal missed_train_count, processed
+        t_start = env.now
+        yield env.timeout(max(60, np.random.normal(125, 10)))  # Walk M1 -> Gates
+
+        t_gate_arr = env.now
+        with gates.request() as req:
+            yield req
+            gate_waits.append(env.now - t_gate_arr)
+            if np.random.rand() < error_rate:
+                tap_time = np.random.uniform(12, 18)  # Centered on measured 15s error event
+            else:
+                tap_time = max(1.5, np.random.normal(mean_tap_sec, 0.8))
+            yield env.timeout(tap_time)
+
+        yield env.timeout(max(40, np.random.normal(83, 8)))    # Walk Gates -> M2
+
+        m2_wait = np.random.uniform(0, m2_headway)
+        if dwell_sec > 90 and np.random.rand() < 0.20:
+            missed_train_count += 1
+            m2_wait += m2_headway
+
+        yield env.timeout(m2_wait + dwell_sec * 0.3)
+        total_lead_times.append(env.now - t_start)
+        processed += 1
+
+    def m1_waves(env):
+        while True:
+            for _ in range(wave_size):
+                env.process(delayed_p(env, np.random.uniform(0, 30)))
+            yield env.timeout(M1_WAVE_INTERVAL)
+
+    def delayed_p(env, delay):
+        yield env.timeout(delay)
+        yield env.process(passenger(env))
+
+    env.process(m1_waves(env))
+    env.run(until=SIM_TIME)
+
+    avg_lt = np.mean(total_lead_times)
+    print(f"{label:38s} | Processed: {processed:4d} | Gate Wait: {np.mean(gate_waits):5.1f}s | "
+          f"Lead Time: {avg_lt/60:5.2f}m | VA Ratio: {(45/avg_lt)*100:4.1f}% | "
+          f"OTD: {(1-missed_train_count/processed)*100:5.1f}%")
+
+print("\n================ SENSITIVITY CHECK (180 / 250 / 320 WAVE) ================")
+for w in [180, 250, 320]:
+    run_simulation(w, 7, 3.5, 0.12, 142.7, 114.7, f"CURRENT (w={w}, 7 gates, 3.5s/15s err)")
+    run_simulation(w, 9, 3.0, 0.03, 125.0, 55.0,  f"FUTURE  (w={w}, 9 gates, 3.0s/3% err)")
