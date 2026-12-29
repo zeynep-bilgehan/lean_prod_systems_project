@@ -1,0 +1,48 @@
+import matplotlib.pyplot as plt
+import numpy as np
+
+# Exact results from your recalibrated SimPy sensitivity check
+wave_sizes = ["w = 180", "w = 250", "w = 320"]
+x = np.arange(len(wave_sizes))
+width = 0.35
+
+# Metrics
+curr_gate_wait = [33.9, 53.9, 78.9]
+fut_gate_wait  = [9.9,  20.8, 31.3]
+
+curr_lead_time = [6.35, 6.65, 7.06]
+fut_lead_time  = [4.99, 5.18, 5.37]
+
+curr_otd = [78.5, 79.7, 80.4]
+fut_otd  = [100.0, 100.0, 100.0]
+
+# Plot styling
+fig, axes = plt.subplots(1, 3, figsize=(15, 4.8))
+fig.suptitle("Yenikapı M1 → M2 Transfer: Current vs. Future State (Lean Solutions)", fontsize=14, fontweight="bold")
+
+c_curr = "#d9534f"   # Muted red (Current State)
+c_fut  = "#2e8b57"   # Sea green (Future State)
+
+def plot_panel(ax, curr, fut, title, ylabel, unit=""):
+    b1 = ax.bar(x - width/2, curr, width, label="Current State (7 gates, 3.5s/15s err)", color=c_curr)
+    b2 = ax.bar(x + width/2, fut,  width, label="Future State (9 gates, 3.0s/3% err)",  color=c_fut)
+    ax.set_title(title, fontsize=11, fontweight="bold")
+    ax.set_ylabel(ylabel)
+    ax.set_xticks(x)
+    ax.set_xticklabels(wave_sizes)
+    ax.grid(axis="y", linestyle="--", alpha=0.5)
+    ax.bar_label(b1, fmt=f"%.1f{unit}", padding=3, fontsize=9)
+    ax.bar_label(b2, fmt=f"%.1f{unit}", padding=3, fontsize=9)
+    ax.set_ylim(0, max(max(curr), max(fut)) * 1.22)
+
+plot_panel(axes[0], curr_gate_wait, fut_gate_wait, "Avg Gate Queue Wait (sec)", "Seconds", "s")
+plot_panel(axes[1], curr_lead_time, fut_lead_time, "Avg Total Lead Time (min)", "Minutes", "m")
+plot_panel(axes[2], curr_otd,       fut_otd,       "On-Time Delivery to M2 (%)", "Percent", "%")
+
+# Single shared legend below the title
+handles, labels = axes[0].get_legend_handles_labels()
+fig.legend(handles, labels, loc="upper center", bbox_to_anchor=(0.5, 0.91), ncol=2, frameon=False)
+
+plt.tight_layout(rect=[0, 0, 1, 0.86])
+plt.savefig("yenikapi_lean_comparison.png", dpi=300)
+plt.show()
